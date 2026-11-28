@@ -211,14 +211,55 @@ $("sendTake").addEventListener("click", async () => {
   if (!rec.blob) return;
   const b = $("sendTake"); b.disabled = true; setMsg("Sending…");
   try {
-    const b64 = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1]); r.onerror = rej; r.readAsDataURL(rec.blob); });
-    const cur = currentSheet();
-    await rpc("accent_add_take", { p_sheet_id: String(cur.id), p_sheet_title: cur.title, p_mime: rec.blob.type || "audio/mpeg", p_duration: Math.round(rec.dur * 10) / 10, p_size: rec.blob.size, p_audio: b64 });
-    discard(); setMsg("Sent. Now tell Claude \"check my takes\".", "ok"); toast("Take saved");
-    reloadTakes();
+    const blob = rec.blob, cur = currentSheet();
+    const b64 = await blobToB64(blob);
+    const id = await rpc("accent_add_take", { p_sheet_id: String(cur.id), p_sheet_title: cur.title, p_mime: blob.type || "audio/mpeg", p_duration: Math.round(rec.dur * 10) / 10, p_size: blob.size, p_audio: b64 });
+    discard(); setMsg("Sent. Analysing now, about 30 seconds…", "ok");
+    await reloadTakes(); location.hash = "#takes"; openId = id; renderTakes();
+    analyze(id, blob, cur);
   } catch (err) { setMsg("Couldn't send: " + (err.message || "network error"), "err"); }
   b.disabled = false;
 });
+
+/* ---------- analysis (server function -> Gemini) ---------- */
+const analyzing = new Set(), failed = {};
+let openId = null;
+function blobToB64(blob) { return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1]); r.onerror = rej; r.readAsDataURL(blob); }); }
+async function toWav16k(blob) {
+  const AC = window.AudioContext || window.webkitAudioContext, ctx = new AC();
+  const src = await ctx.decodeAudioData(await blob.arrayBuffer()); ctx.close().catch(() => {});
+  const rate = 16000, len = Math.ceil(src.duration * rate), off = new OfflineAudioContext(1, len, rate);
+  const node = off.createBufferSource(); node.buffer = src; node.connect(off.destination); node.start();
+  const pcm = (await off.startRendering()).getChannelData(0);
+  const buf = new ArrayBuffer(44 + pcm.length * 2), v = new DataView(buf), w = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  w(0, "RIFF"); v.setUint32(4, 36 + pcm.length * 2, true); w(8, "WAVE"); w(12, "fmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, "data"); v.setUint32(40, pcm.length * 2, true);
+  for (let i = 0; i < pcm.length; i++) { const s = Math.max(-1, Math.min(1, pcm[i])); v.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true); }
+  return blobToB64(new Blob([buf], { type: "audio/wav" }));
+}
+function sheetById(id) { for (const m of ["passage", "words", "flow"]) { const s = sheetsFor(m).find((x) => String(x.id) === String(id)); if (s) return s; } return null; }
+async function analyze(id, blob, sheet) {
+  analyzing.add(id); delete failed[id]; renderTakes();
+  try {
+    const wav = await toWav16k(blob);
+    const r = await fetch(`${SUPABASE_URL}/functions/v1/accent-analyze`, { method: "POST", headers: { "Content-Type": "application/json", apikey: SUPABASE_KEY }, body: JSON.stringify({ code: CODE, take_id: id, wav_b64: wav, sheet_title: sheet?.title || "", sheet_text: sheet?.text || "" }) });
+    const out = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(out.error || "analysis failed (" + r.status + ")");
+    toast("Analysis ready"); openId = id;
+  } catch (e) { failed[id] = e.message; toast("Analysis failed"); }
+  analyzing.delete(id); await reloadTakes();
+}
+async function analyzeStored(id) {
+  const t = state.takes.find((x) => x.id === id); if (!t) return;
+  analyzing.add(id); renderTakes();
+  try {
+    const d = await rpc("accent_get_audio", { p_id: id });
+    const bin = Uint8Array.from(atob(d.audio_b64), (c) => c.charCodeAt(0));
+    const sheet = sheetById(t.sheet_id) || sheetsFor("passage").find((s) => s.title === t.sheet_title) || null;
+    analyzing.delete(id);
+    await analyze(id, new Blob([bin], { type: d.mime }), sheet);
+  } catch (e) { analyzing.delete(id); failed[id] = e.message; renderTakes(); }
+}
 
 /* ---------- progress ---------- */
 function renderProgress() {
@@ -251,25 +292,36 @@ new ResizeObserver(drawTrend).observe(trend);
 
 /* ---------- takes ---------- */
 function renderTakes() {
-  const bySession = Object.fromEntries(state.sessions.filter((s) => s.take_id).map((s) => [s.take_id, s]));
-  const orphan = state.sessions.filter((s) => !s.take_id || !state.takes.some((t) => t.id === s.take_id));
-  const items = [...state.takes.map((t) => ({ t, s: bySession[t.id] })), ...orphan.map((s) => ({ t: null, s }))]
-    .sort((a, b) => new Date((b.t || b.s).created_at) - new Date((a.t || a.s).created_at));
-  $("takeList").innerHTML = items.length ? items.map(({ t, s }) => {
-    const when = new Date((t || s).created_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
-    const mk = Array.isArray(s?.mistakes) ? s.mistakes : [];
-    return `<article class="take"><div class="take-head"><div><strong>${esc(s?.label || t?.sheet_title || "Take")}</strong><div class="muted small">${esc(when)}${t?.duration_s ? " · " + fmt(t.duration_s) : ""}${s ? ` · R ${rTot(s)}/20 · overall ${oTot(s)}/85` : ""}</div></div>
-      <div class="row"><span class="badge${s ? " done" : ""}">${s ? "Analysed" : "Waiting for Claude"}</span>${t ? `<button class="btn sm ghost" data-listen="${esc(t.id)}">Listen</button>` : ""}${t && !s ? `<button class="btn sm ghost" data-del="${esc(t.id)}">Delete</button>` : ""}</div></div>
-      <audio controls hidden id="a-${esc(t?.id || "")}"></audio>
-      ${s?.summary ? `<p>${esc(s.summary)}</p>` : ""}
-      ${Array.isArray(s?.wins) && s.wins.length ? `<h3>Wins</h3><ul>${s.wins.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>` : ""}
-      ${mk.length ? `<h3>Mistakes</h3><table><thead><tr><th>Word</th><th>Sound</th><th>What happened</th></tr></thead><tbody>${mk.map((m) => `<tr><td><b>${esc(m.word)}</b></td><td>${esc(BYK[m.sound]?.n || m.sound)}</td><td>${esc(m.note || m.heard || "")}</td></tr>`).join("")}</tbody></table>` : ""}
-      ${Array.isArray(s?.tips) && s.tips.length ? `<h3>Do this next</h3><ul>${s.tips.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
-    </article>`;
-  }).join("") : `<div class="empty">No takes yet. Record one on the Practice tab.</div>`;
+  const sessByTake = Object.fromEntries(state.sessions.filter((s) => s.take_id).map((s) => [s.take_id, s]));
+  const order = state.sessions.map((s) => s.id);
+  const prevOf = (s) => { const i = order.indexOf(s.id); return i > 0 ? state.sessions[i - 1] : null; };
+  if (!state.takes.length) { $("takeList").innerHTML = `<div class="empty">No takes yet. Record one on the Practice tab.</div>`; return; }
+  $("takeList").innerHTML = state.takes.map((t) => {
+    const s = sessByTake[t.id], busy = analyzing.has(t.id), err = failed[t.id];
+    const when = new Date(t.created_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+    const badge = busy ? `<span class="badge busy">Analysing…</span>` : s ? `<span class="badge done">Analysed</span>` : `<span class="badge">${err ? "Failed" : "Not analysed"}</span>`;
+    const head = `<summary class="take-head"><div><strong>${esc(t.sheet_title || "Take")}</strong><div class="muted small">${esc(when)}${t.duration_s ? " · " + fmt(t.duration_s) : ""}</div></div>
+      <div class="row">${s ? `<span class="score">R <b>${rTot(s)}</b>/20</span><span class="score">All <b>${oTot(s)}</b>/85</span>` : ""}${badge}<span class="chev" aria-hidden="true"></span></div></summary>`;
+    let body = "";
+    if (s) {
+      const p = prevOf(s), mk = Array.isArray(s.mistakes) ? s.mistakes : [];
+      body += s.summary ? `<p class="sum">${esc(s.summary)}</p>` : "";
+      body += s.focus && BYK[s.focus] ? `<p class="muted small">Next focus: <b style="color:var(--sig-ink)">${esc(BYK[s.focus].n)}</b></p>` : "";
+      body += `<h3>Sound by sound</h3><p class="muted small">${p ? "Tick = previous take." : "First take: this is your baseline."}</p><div class="meters">${SOUNDS.map((x) => { const v = sc(s, x.k), b = p ? sc(p, x.k) : null; return `<div class="m"><span>${esc(x.n)}</span><div class="bar"><span class="${v && v <= 2 ? "low" : ""}" style="width:${(v || 0) * 20}%"></span>${b ? `<em style="left:calc(${b * 20}% - 1px)"></em>` : ""}</div><span class="v">${v ?? "–"}/5</span></div>`; }).join("")}</div>`;
+      body += mk.length ? `<h3>Words to fix</h3><table><thead><tr><th>Word</th><th>Sound</th><th>What it sounded like</th><th>Fix</th></tr></thead><tbody>${mk.map((m) => `<tr><td><button class="link" data-say="${esc(m.word)}">${esc(m.word)} ▸</button></td><td>${esc(BYK[m.sound]?.n || m.sound)}</td><td>${esc(m.heard || "")}</td><td>${esc(m.note || "")}</td></tr>`).join("")}</tbody></table>` : "";
+      body += Array.isArray(s.wins) && s.wins.length ? `<h3>What went well</h3><ul>${s.wins.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>` : "";
+      body += Array.isArray(s.tips) && s.tips.length ? `<h3>Drill next</h3><ol>${s.tips.map((x) => `<li>${esc(x)}</li>`).join("")}</ol>` : "";
+      body += s.transcript ? `<h3>What you said</h3><p class="transcript">${esc(s.transcript)}</p>` : "";
+    } else if (busy) body += `<p class="muted">Listening to your take and scoring all 17 sounds. This takes about 30 seconds.</p>`;
+    else body += `<p class="muted">${err ? "Last try failed: " + esc(err) : "This take hasn't been analysed yet."}</p><button class="btn primary sm" data-analyze="${esc(t.id)}">Analyse now</button>`;
+    body += `<div class="row actions"><button class="btn sm ghost" data-listen="${esc(t.id)}">Listen</button>${!s && !busy ? `<button class="btn sm ghost" data-del="${esc(t.id)}">Delete</button>` : ""}</div><audio controls hidden id="a-${esc(t.id)}"></audio>`;
+    return `<details class="take"${openId === t.id ? " open" : ""} data-id="${esc(t.id)}">${head}<div class="take-body">${body}</div></details>`;
+  }).join("");
 }
+$("takeList").addEventListener("toggle", (e) => { const d = e.target; if (d.matches?.("details.take")) { if (d.open) openId = d.dataset.id; else if (openId === d.dataset.id) openId = null; } }, true);
 $("takeList").addEventListener("click", async (e) => {
-  const l = e.target.closest("[data-listen]"), del = e.target.closest("[data-del]");
+  const l = e.target.closest("[data-listen]"), del = e.target.closest("[data-del]"), an = e.target.closest("[data-analyze]");
+  if (an) { analyzeStored(an.dataset.analyze); return; }
   if (l) {
     const id = l.dataset.listen, a = $("a-" + id); l.disabled = true;
     let data; try { data = await rpc("accent_get_audio", { p_id: id }); } catch { data = null; }
@@ -279,8 +331,7 @@ $("takeList").addEventListener("click", async (e) => {
     a.src = url; a.hidden = false; a.play().catch(() => {});
     if (!l.nextElementSibling?.matches("a.dl")) {
       const ext = /mp4|m4a|aac/.test(data.mime) ? "m4a" : /mpeg|mp3/.test(data.mime) ? "mp3" : /wav/.test(data.mime) ? "wav" : /ogg/.test(data.mime) ? "ogg" : "webm";
-      const d = document.createElement("a"); d.className = "btn sm ghost dl"; d.textContent = "Download"; d.href = url; d.download = "accent-take." + ext;
-      d.style.display = "inline-flex"; d.style.alignItems = "center"; d.style.textDecoration = "none"; l.after(d);
+      const d = document.createElement("a"); d.className = "btn sm ghost dl"; d.textContent = "Download"; d.href = url; d.download = "accent-take." + ext; l.after(d);
     }
   }
   if (del) {
