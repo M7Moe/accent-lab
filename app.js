@@ -2,7 +2,7 @@ import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { SUPABASE_URL, SUPABASE_KEY } from "./config.js";
 import { SOUNDS, FAM, BYK, BUILT } from "./data.js";
 
-const sb = createClient(SUPABASE_URL, SUPABASE_KEY);
+const sb = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const norm = (w) => w.toLowerCase().replace(/^[^a-z']+|[^a-z'\-]+$/g, "");
@@ -13,60 +13,53 @@ const state = { sheets: [], sessions: [], takes: [], mode: "passage", sheetId: n
 let toastT;
 const toast = (m) => { const t = $("toast"); t.textContent = m; t.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("on"), 2200); };
 
-/* ---------- auth ---------- */
+/* ---------- access code ---------- */
+const KEY = "accentlab.code";
+let CODE = null, setupMode = false, loaded = false;
+const digits = (s) => String(s).replace(/\D/g, "").slice(0, 12);
+const fmtCode = (d) => d.replace(/(\d{4})(?=\d)/g, "$1 ");
+const rpc = async (fn, args = {}) => { const { data, error } = await sb.rpc(fn, { p_code: CODE, ...args }); if (error) throw error; return data; };
+function lockScreen(msg = "") {
+  CODE = null; loaded = false; $("app").hidden = true; $("auth").hidden = false;
+  $("code").value = ""; $("codeMsg").textContent = msg; $("code").focus();
+}
 async function boot() {
-  const { data } = await sb.auth.getSession();
-  show(!!data.session);
-  sb.auth.onAuthStateChange((ev, session) => {
-    if (ev === "PASSWORD_RECOVERY") { recovering = true; $("auth").hidden = false; $("app").hidden = true; $("authForm").hidden = true; $("resetForm").hidden = false; return; }
-    show(!!session);
-  });
+  let saved = null; try { saved = localStorage.getItem(KEY); } catch {}
+  if (saved && await tryUnlock(saved, true)) return;
+  try { setupMode = !(await sb.rpc("accent_has_code")).data; } catch { setupMode = false; }
+  if (setupMode) { $("codeTitle").textContent = "Create your code"; $("codeSub").textContent = "Pick any 12 digits. You'll type this to open Accent Lab. Don't lose it: nobody can read it back, not even Claude."; $("codeBtn").textContent = "Set code"; }
+  lockScreen();
 }
-let loaded = false, recovering = false;
-function show(signedIn) {
-  if (recovering) return;
-  $("auth").hidden = signedIn; $("app").hidden = !signedIn;
-  if (signedIn && !loaded) { loaded = true; loadAll(); }
-  if (!signedIn) loaded = false;
+async function tryUnlock(code, silent) {
+  CODE = code;
+  try { const d = await rpc("accent_load"); applyData(d); $("auth").hidden = true; $("app").hidden = false; loaded = true; renderAll(); route(); return true; }
+  catch (e) { CODE = null; if (!silent) $("codeMsg").textContent = /wrong code/.test(e.message) ? "Wrong code." : "Couldn't connect. Try again."; try { if (silent) localStorage.removeItem(KEY); } catch {} return false; }
 }
-$("authForm").addEventListener("submit", async (e) => {
+$("code").addEventListener("input", (e) => { e.target.value = fmtCode(digits(e.target.value)); });
+$("codeForm").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const msg = $("authMsg"); msg.textContent = "Signing in…";
-  const { error } = await sb.auth.signInWithPassword({ email: $("email").value.trim(), password: $("password").value });
-  msg.textContent = error ? error.message : "";
+  const d = digits($("code").value), btn = $("codeBtn");
+  if (d.length !== 12) { $("codeMsg").textContent = "The code is exactly 12 digits."; return; }
+  btn.disabled = true; $("codeMsg").textContent = setupMode ? "Saving…" : "Checking…";
+  if (setupMode) {
+    const { error } = await sb.rpc("accent_set_code", { p_code: d });
+    if (error) { $("codeMsg").textContent = "Couldn't set the code: " + error.message; btn.disabled = false; return; }
+    setupMode = false; $("codeTitle").textContent = "Enter your code"; $("codeSub").textContent = "12 digits."; $("codeBtn").textContent = "Unlock";
+  }
+  const ok = await tryUnlock(d, false);
+  if (ok && $("remember").checked) try { localStorage.setItem(KEY, d); } catch {}
+  btn.disabled = false;
 });
-$("forgot").addEventListener("click", async () => {
-  const msg = $("authMsg"), email = $("email").value.trim();
-  if (!email) { msg.textContent = "Type your email above first."; return; }
-  msg.textContent = "Sending…";
-  const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin });
-  msg.textContent = error ? error.message : "Check your email and open the reset link on this device.";
-});
-$("resetForm").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const msg = $("resetMsg"); msg.textContent = "Saving…";
-  const { error } = await sb.auth.updateUser({ password: $("newPass").value });
-  if (error) { msg.textContent = error.message; return; }
-  recovering = false; $("resetForm").hidden = true; $("authForm").hidden = false; show(true); toast("Password saved");
-});
-$("signOut").addEventListener("click", () => sb.auth.signOut());
+$("signOut").addEventListener("click", () => { try { localStorage.removeItem(KEY); } catch {} lockScreen(); });
 
 /* ---------- data ---------- */
-async function loadAll() {
-  const [sh, se, tk] = await Promise.all([
-    sb.from("accent_sheets").select("id,created_at,kind,title,body,targets").order("created_at", { ascending: false }).limit(60),
-    sb.from("accent_sessions").select("*").order("created_at", { ascending: true }),
-    sb.from("accent_takes").select("id,created_at,sheet_title,status,size_bytes,mime,duration_s").order("created_at", { ascending: false }).limit(50),
-  ]);
-  if (sh.error || se.error || tk.error) toast("Couldn't load everything. Check your connection.");
-  state.sheets = (sh.data || []).filter((s) => BUILT[s.kind]);
-  state.sessions = se.data || [];
-  state.takes = tk.data || [];
-  renderAll();
+function applyData(d) {
+  state.sheets = (d?.sheets || []).filter((s) => BUILT[s.kind]);
+  state.sessions = d?.sessions || [];
+  state.takes = d?.takes || [];
 }
 async function reloadTakes() {
-  const { data } = await sb.from("accent_takes").select("id,created_at,sheet_title,status,size_bytes,mime,duration_s").order("created_at", { ascending: false }).limit(50);
-  state.takes = data || []; renderTakes();
+  try { applyData(await rpc("accent_load")); renderAll(); } catch (e) { if (/wrong code/.test(e.message)) lockScreen("Code changed. Enter it again."); }
 }
 
 /* ---------- scoring helpers ---------- */
@@ -220,8 +213,7 @@ $("sendTake").addEventListener("click", async () => {
   try {
     const b64 = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1]); r.onerror = rej; r.readAsDataURL(rec.blob); });
     const cur = currentSheet();
-    const { error } = await sb.from("accent_takes").insert({ sheet_id: String(cur.id), sheet_title: cur.title, mime: rec.blob.type || "audio/mpeg", duration_s: Math.round(rec.dur * 10) / 10, size_bytes: rec.blob.size, audio_b64: b64 });
-    if (error) throw error;
+    await rpc("accent_add_take", { p_sheet_id: String(cur.id), p_sheet_title: cur.title, p_mime: rec.blob.type || "audio/mpeg", p_duration: Math.round(rec.dur * 10) / 10, p_size: rec.blob.size, p_audio: b64 });
     discard(); setMsg("Sent. Now tell Claude \"check my takes\".", "ok"); toast("Take saved");
     reloadTakes();
   } catch (err) { setMsg("Couldn't send: " + (err.message || "network error"), "err"); }
@@ -280,15 +272,14 @@ $("takeList").addEventListener("click", async (e) => {
   const l = e.target.closest("[data-listen]"), del = e.target.closest("[data-del]");
   if (l) {
     const id = l.dataset.listen, a = $("a-" + id); l.disabled = true;
-    const { data, error } = await sb.from("accent_takes").select("audio_b64,mime").eq("id", id).single();
-    l.disabled = false; if (error) { toast("Couldn't load audio"); return; }
+    let data; try { data = await rpc("accent_get_audio", { p_id: id }); } catch { data = null; }
+    l.disabled = false; if (!data) { toast("Couldn't load audio"); return; }
     const bin = Uint8Array.from(atob(data.audio_b64), (c) => c.charCodeAt(0));
     a.src = URL.createObjectURL(new Blob([bin], { type: data.mime })); a.hidden = false; a.play().catch(() => {});
   }
   if (del) {
     if (del.dataset.armed !== "1") { del.dataset.armed = "1"; del.textContent = "Tap again to delete"; return; }
-    const { error } = await sb.from("accent_takes").delete().eq("id", del.dataset.del);
-    if (error) toast("Couldn't delete"); else reloadTakes();
+    try { await rpc("accent_delete_take", { p_id: del.dataset.del }); reloadTakes(); } catch { toast("Couldn't delete"); }
   }
 });
 
@@ -308,4 +299,4 @@ function route() {
 addEventListener("hashchange", route);
 function renderAll() { renderPractice(); renderProgress(); renderTakes(); renderLib(); }
 
-renderLib(); renderPractice(); route(); drawIdle(); boot();
+renderLib(); renderPractice(); drawIdle(); boot();

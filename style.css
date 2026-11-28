@@ -27,7 +27,8 @@ input,select{font:16px Geist,sans-serif;min-height:44px;padding:0 12px;border-ra
 
 .auth{min-height:100dvh;display:grid;place-items:center;padding:24px}
 .auth-card{width:min(400px,100%);background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:28px;display:grid;gap:14px}
-.auth-card label{display:grid;gap:6px;font-size:14px;color:var(--muted)}
+.code{font:500 26px "Geist Mono",monospace;letter-spacing:.12em;text-align:center;min-height:56px}
+.check{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--muted)}.check input{width:18px;min-height:18px;accent-color:var(--ink)}
 
 .top{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:20px;padding:12px max(4vw,16px);padding-top:max(12px,env(safe-area-inset-top));background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
 .top nav{display:flex;gap:2px;flex:1;overflow-x:auto}

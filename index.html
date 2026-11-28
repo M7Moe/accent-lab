@@ -11,22 +11,14 @@
 </head>
 <body>
 <div id="auth" class="auth" hidden>
-  <form id="authForm" class="auth-card">
+  <form id="codeForm" class="auth-card">
     <div class="brand"><span class="dot"></span>Accent Lab</div>
-    <h1>Sign in</h1>
-    <p class="muted">Your takes and scores are private to your account.</p>
-    <label>Email<input id="email" type="email" autocomplete="email" required></label>
-    <label>Password<input id="password" type="password" autocomplete="current-password" minlength="8" required></label>
-    <button class="btn primary" id="signIn" type="submit">Sign in</button>
-    <button class="btn ghost" id="forgot" type="button">Forgot password? Email me a reset link</button>
-    <p class="muted small" id="authMsg" role="status"></p>
-  </form>
-  <form id="resetForm" class="auth-card" hidden>
-    <div class="brand"><span class="dot"></span>Accent Lab</div>
-    <h1>Set a new password</h1>
-    <label>New password<input id="newPass" type="password" autocomplete="new-password" minlength="8" required></label>
-    <button class="btn primary" type="submit">Save password</button>
-    <p class="muted small" id="resetMsg" role="status"></p>
+    <h1 id="codeTitle">Enter your code</h1>
+    <p class="muted" id="codeSub">12 digits.</p>
+    <input id="code" class="code" inputmode="numeric" autocomplete="one-time-code" maxlength="14" placeholder="0000 0000 0000" aria-label="12-digit code" required>
+    <label class="check"><input type="checkbox" id="remember" checked> Remember on this device</label>
+    <button class="btn primary" id="codeBtn" type="submit">Unlock</button>
+    <p class="muted small" id="codeMsg" role="status"></p>
   </form>
 </div>
 
@@ -36,7 +28,7 @@
     <nav id="tabs">
       <a href="#practice">Practice</a><a href="#progress">Progress</a><a href="#takes">Takes</a><a href="#sounds">Sounds</a>
     </nav>
-    <button class="btn ghost sm" id="signOut">Sign out</button>
+    <button class="btn ghost sm" id="signOut">Lock</button>
   </header>
 
   <main>
