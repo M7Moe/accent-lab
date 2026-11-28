@@ -275,7 +275,13 @@ $("takeList").addEventListener("click", async (e) => {
     let data; try { data = await rpc("accent_get_audio", { p_id: id }); } catch { data = null; }
     l.disabled = false; if (!data) { toast("Couldn't load audio"); return; }
     const bin = Uint8Array.from(atob(data.audio_b64), (c) => c.charCodeAt(0));
-    a.src = URL.createObjectURL(new Blob([bin], { type: data.mime })); a.hidden = false; a.play().catch(() => {});
+    const url = URL.createObjectURL(new Blob([bin], { type: data.mime }));
+    a.src = url; a.hidden = false; a.play().catch(() => {});
+    if (!l.nextElementSibling?.matches("a.dl")) {
+      const ext = /mp4|m4a|aac/.test(data.mime) ? "m4a" : /mpeg|mp3/.test(data.mime) ? "mp3" : /wav/.test(data.mime) ? "wav" : /ogg/.test(data.mime) ? "ogg" : "webm";
+      const d = document.createElement("a"); d.className = "btn sm ghost dl"; d.textContent = "Download"; d.href = url; d.download = "accent-take." + ext;
+      d.style.display = "inline-flex"; d.style.alignItems = "center"; d.style.textDecoration = "none"; l.after(d);
+    }
   }
   if (del) {
     if (del.dataset.armed !== "1") { del.dataset.armed = "1"; del.textContent = "Tap again to delete"; return; }
