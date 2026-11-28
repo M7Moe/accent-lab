@@ -18,8 +18,15 @@
     <label>Email<input id="email" type="email" autocomplete="email" required></label>
     <label>Password<input id="password" type="password" autocomplete="current-password" minlength="8" required></label>
     <button class="btn primary" id="signIn" type="submit">Sign in</button>
-    <button class="btn ghost" id="signUp" type="button">Create account</button>
+    <button class="btn ghost" id="forgot" type="button">Forgot password? Email me a reset link</button>
     <p class="muted small" id="authMsg" role="status"></p>
+  </form>
+  <form id="resetForm" class="auth-card" hidden>
+    <div class="brand"><span class="dot"></span>Accent Lab</div>
+    <h1>Set a new password</h1>
+    <label>New password<input id="newPass" type="password" autocomplete="new-password" minlength="8" required></label>
+    <button class="btn primary" type="submit">Save password</button>
+    <p class="muted small" id="resetMsg" role="status"></p>
   </form>
 </div>
 

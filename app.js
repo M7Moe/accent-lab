@@ -17,10 +17,14 @@ const toast = (m) => { const t = $("toast"); t.textContent = m; t.classList.add(
 async function boot() {
   const { data } = await sb.auth.getSession();
   show(!!data.session);
-  sb.auth.onAuthStateChange((_e, session) => show(!!session));
+  sb.auth.onAuthStateChange((ev, session) => {
+    if (ev === "PASSWORD_RECOVERY") { recovering = true; $("auth").hidden = false; $("app").hidden = true; $("authForm").hidden = true; $("resetForm").hidden = false; return; }
+    show(!!session);
+  });
 }
-let loaded = false;
+let loaded = false, recovering = false;
 function show(signedIn) {
+  if (recovering) return;
   $("auth").hidden = signedIn; $("app").hidden = !signedIn;
   if (signedIn && !loaded) { loaded = true; loadAll(); }
   if (!signedIn) loaded = false;
@@ -31,12 +35,19 @@ $("authForm").addEventListener("submit", async (e) => {
   const { error } = await sb.auth.signInWithPassword({ email: $("email").value.trim(), password: $("password").value });
   msg.textContent = error ? error.message : "";
 });
-$("signUp").addEventListener("click", async () => {
-  const msg = $("authMsg"), email = $("email").value.trim(), password = $("password").value;
-  if (!email || password.length < 8) { msg.textContent = "Enter an email and a password of 8+ characters first."; return; }
-  msg.textContent = "Creating account…";
-  const { data, error } = await sb.auth.signUp({ email, password, options: { emailRedirectTo: location.origin } });
-  msg.textContent = error ? error.message : data.session ? "" : "Check your email and tap the confirmation link, then sign in here.";
+$("forgot").addEventListener("click", async () => {
+  const msg = $("authMsg"), email = $("email").value.trim();
+  if (!email) { msg.textContent = "Type your email above first."; return; }
+  msg.textContent = "Sending…";
+  const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin });
+  msg.textContent = error ? error.message : "Check your email and open the reset link on this device.";
+});
+$("resetForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const msg = $("resetMsg"); msg.textContent = "Saving…";
+  const { error } = await sb.auth.updateUser({ password: $("newPass").value });
+  if (error) { msg.textContent = error.message; return; }
+  recovering = false; $("resetForm").hidden = true; $("authForm").hidden = false; show(true); toast("Password saved");
 });
 $("signOut").addEventListener("click", () => sb.auth.signOut());
 
