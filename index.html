@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1012">
+<title>Accent Lab</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="auth" class="auth" hidden>
+  <form id="authForm" class="auth-card">
+    <div class="brand"><span class="dot"></span>Accent Lab</div>
+    <h1>Sign in</h1>
+    <p class="muted">Your takes and scores are private to your account.</p>
+    <label>Email<input id="email" type="email" autocomplete="email" required></label>
+    <label>Password<input id="password" type="password" autocomplete="current-password" minlength="8" required></label>
+    <button class="btn primary" id="signIn" type="submit">Sign in</button>
+    <button class="btn ghost" id="signUp" type="button">Create account</button>
+    <p class="muted small" id="authMsg" role="status"></p>
+  </form>
+</div>
+
+<div id="app" hidden>
+  <header class="top">
+    <div class="brand"><span class="dot"></span>Accent Lab</div>
+    <nav id="tabs">
+      <a href="#practice">Practice</a><a href="#progress">Progress</a><a href="#takes">Takes</a><a href="#sounds">Sounds</a>
+    </nav>
+    <button class="btn ghost sm" id="signOut">Sign out</button>
+  </header>
+
+  <main>
+    <section id="v-practice" class="view">
+      <div class="practice">
+        <div class="sheet-col">
+          <div class="toolbar">
+            <div class="seg" id="modes" role="tablist"><button data-m="passage">Passage</button><button data-m="words">Words</button><button data-m="flow">Flow</button></div>
+            <select id="sheetPick" aria-label="Choose sheet"></select>
+          </div>
+          <article class="sheet">
+            <p class="eyebrow" id="sheetMeta"></p>
+            <h1 id="sheetTitle">Loading</h1>
+            <div id="sheetBody" class="sheet-body"></div>
+            <div class="sheet-foot">
+              <div class="legend"><span><i class="u"></i>Target sound, tap to hear</span><span><i class="u focus"></i>This week's focus</span></div>
+              <div class="row"><button class="btn sm" id="play">Play</button><button class="btn sm" id="slow">Slow</button><button class="btn sm ghost" id="stop">Stop</button></div>
+            </div>
+          </article>
+        </div>
+
+        <aside class="rec-col">
+          <div class="panel rec-panel">
+            <div class="panel-head"><h2>Record</h2><span class="chip" id="focusChip">Focus</span></div>
+            <div class="meter" aria-hidden="true"><canvas id="level"></canvas></div>
+            <div class="rec-row">
+              <button id="recBtn" class="rec-btn" aria-label="Record"><span></span></button>
+              <div><div class="timer" id="timer">0:00</div><div class="muted small" id="recHint">Tap to start, tap to stop. Or hold.</div></div>
+            </div>
+            <div id="review" hidden>
+              <audio id="preview" controls></audio>
+              <div class="row"><button class="btn primary" id="sendTake">Send to Claude</button><button class="btn ghost" id="discard">Discard</button></div>
+            </div>
+            <div class="divider"><span>or upload a file</span></div>
+            <label class="drop" id="drop">
+              <input type="file" id="fileIn" accept="audio/*,.mp3,.m4a,.wav,.aac,.ogg,.webm">
+              <strong>Choose an MP3 / M4A / WAV</strong>
+              <span class="muted small">From Voice Memos or Files. Max 4 MB (about 4 min).</span>
+            </label>
+            <p class="status" id="sendMsg" role="status"></p>
+          </div>
+          <div class="panel">
+            <h2>After you send</h2>
+            <ol class="steps"><li>Your take is saved here as <b>Waiting</b>.</li><li>In your Claude chat, say <b>"check my takes"</b>.</li><li>Scores, mistakes and your next sheet appear in Progress and Takes.</li></ol>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <section id="v-progress" class="view" hidden>
+      <div id="progEmpty" class="empty">No analysed takes yet. Record the <b>Star Rover</b> passage as your baseline, send it, then ask Claude to check it.</div>
+      <div id="prog" hidden>
+        <div class="kpis">
+          <div class="panel kpi"><p class="eyebrow">R total</p><div class="big"><span id="rTotal">–</span><small>/20</small></div><p class="muted small" id="rDelta"></p></div>
+          <div class="panel kpi"><p class="eyebrow">Overall</p><div class="big"><span id="oTotal">–</span><small>/85</small></div><p class="muted small" id="oDelta"></p></div>
+          <div class="panel kpi wide"><p class="eyebrow">Overall across takes</p><div class="fig"><svg id="trend" role="img" aria-label="Overall score across takes"></svg></div></div>
+        </div>
+        <div class="two">
+          <div class="panel"><h2>Every sound</h2><p class="muted small">Bar = latest score out of 5. Tick = baseline.</p><div id="meters" class="meters"></div></div>
+          <div class="panel"><h2>Words you keep missing</h2><table id="repeat"><thead><tr><th>Word</th><th>Sound</th><th class="num">Misses</th></tr></thead><tbody></tbody></table></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="v-takes" class="view" hidden><div id="takeList"></div></section>
+
+    <section id="v-sounds" class="view" hidden>
+      <p class="lead">Each sound in plain words: the usual Arabic/Hebrew habit, and a trick that works by feel.</p>
+      <div id="lib" class="lib"></div>
+    </section>
+  </main>
+</div>
+<div class="toast" id="toast" role="status"></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
